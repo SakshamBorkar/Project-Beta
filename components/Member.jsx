@@ -145,6 +145,12 @@ export default function Member({ page, View }) {
     .map((w) => w[0])
     .join("")
     .toUpperCase();
+  const avatarUrl = state?.user.user_metadata?.avatar_url;
+  const avatarNode = avatarUrl ? (
+    <img className="avatar avatar--img" src={avatarUrl} alt={name} />
+  ) : (
+    <span className="avatar">{avatar}</span>
+  );
   const inAdmin = page === "admin" && state?.isAdmin;
   const section = inAdmin
     ? new URLSearchParams(location.search).get("tab") || "courses"
@@ -152,7 +158,7 @@ export default function Member({ page, View }) {
   const nav = (inAdmin ? adminTabs : tabs).map(([icon, path, label]) => (
     <a
       key={path}
-      href={inAdmin && path !== "profile" ? "/admin?tab=" + path : "/" + path}
+      href={inAdmin ? "/admin?tab=" + path : "/" + path}
       aria-current={
         (section === "course" ? "courses" : section) === path
           ? "page"
@@ -178,7 +184,7 @@ export default function Member({ page, View }) {
             {nav}
           </nav>
           <div className="app-user">
-            <span className="avatar">{avatar}</span>
+            {avatarNode}
             <span>
               <strong>{name}</strong>
               <small>{state?.user.email}</small>
@@ -187,8 +193,12 @@ export default function Member({ page, View }) {
         </aside>
         <header className="app-topbar band-dark">
           <Brand />
-          <a className="avatar-link" href="/profile" aria-label="Your profile">
-            <span className="avatar">{avatar}</span>
+          <a
+            className="avatar-link"
+            href={inAdmin ? "/admin?tab=profile" : "/profile"}
+            aria-label="Your profile"
+          >
+            {avatarNode}
           </a>
         </header>
         <main id="main" className="app-main" tabIndex="-1">

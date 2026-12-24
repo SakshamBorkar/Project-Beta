@@ -518,8 +518,12 @@ function AccessGrant({ member, reload }) {
   );
 }
 export function AdminDirectory({ buyers }) {
-  const [search, setSearch] = useState(""),
-    [page, setPage] = useState(0);
+  const [query, setQuery] = useState(""),
+    [search, setSearch] = useState(""),
+    [page, setPage] = useState(0),
+    [open, setOpen] = useState({});
+  const toggle = (id) =>
+    setOpen((prev) => ({ ...prev, [id]: !prev[id] }));
   const records = useRecords(
     () =>
       result(
@@ -538,48 +542,122 @@ export function AdminDirectory({ buyers }) {
         onSubmit={(e) => {
           e.preventDefault();
           setPage(0);
-          setSearch(new FormData(e.currentTarget).get("search").trim());
+          setSearch(query.trim());
         }}
       >
         <Field label="Find by email">
-          <input type="search" name="search" placeholder="Email address" />
+          <input
+            type="search"
+            name="search"
+            placeholder="Email address"
+            value={query}
+            onChange={(e) => {
+              const next = e.target.value;
+              setQuery(next);
+              if (!next.trim() && search) {
+                setPage(0);
+                setSearch("");
+              }
+            }}
+          />
         </Field>
         <Action small>Search</Action>
       </form>
       {records.data ? (
         <>
-          <div className="admin-list">
-            {records.data.slice(0, 25).map((m) => (
-              <article className="card" key={m.user_id}>
-                <h2 className="card-title">
-                  {m.email || "Account without email"}
-                </h2>
-                <p className="row-meta">
-                  Joined {new Date(m.joined_at).toLocaleDateString("en-IN")}
-                </p>
-                {m.purchases.map((p) => (
-                  <div className="admin-purchase" key={p.product}>
-                    <strong>{products[p.product]}</strong>
-                    <span>{new Date(p.date).toLocaleDateString("en-IN")}</span>
-                    <span>
-                      {p.order_total != null
-                        ? (products[p.sku] || p.sku) +
-                          " order · ₹" +
-                          p.order_total / 100
-                        : p.amount != null
-                          ? "₹" + p.amount
-                          : "Manual access"}
-                    </span>
-                    {p.reference && <small>{p.reference}</small>}
-                  </div>
-                ))}
-                {!m.purchases.length && (
-                  <p className="card-meta">No course access yet.</p>
-                )}
-                {!buyers && <AccessGrant member={m} reload={records.reload} />}
-              </article>
-            ))}
-          </div>
+          {records.data.length > 0 && (
+            <div className="card admin-table-wrap">
+              <table className="admin-table">
+                <thead>
+                  <tr>
+                    <th>Email</th>
+                    <th>Joined</th>
+                    <th>Access</th>
+                    <th aria-label="Details" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {records.data.slice(0, 25).map((m) => {
+                    const isOpen = !!open[m.user_id];
+                    return (
+                      <tr key={m.user_id} className="admin-table-group">
+                        <td colSpan={4} className="admin-table-cell-group">
+                          <div
+                            className={`admin-table-row${isOpen ? " is-open" : ""}`}
+                          >
+                            <button
+                              type="button"
+                              className="admin-row-trigger"
+                              aria-expanded={isOpen}
+                              onClick={() => toggle(m.user_id)}
+                            >
+                              <span className="admin-row-email">
+                                {m.email || "Account without email"}
+                              </span>
+                              <span className="admin-row-joined">
+                                {new Date(m.joined_at).toLocaleDateString(
+                                  "en-IN",
+                                )}
+                              </span>
+                              <span className="admin-row-count">
+                                {m.purchases.length
+                                  ? `${m.purchases.length} ${m.purchases.length === 1 ? "item" : "items"}`
+                                  : "None"}
+                              </span>
+                              <span
+                                className="admin-row-chevron"
+                                aria-hidden="true"
+                              >
+                                ▾
+                              </span>
+                            </button>
+                          </div>
+                          {isOpen && (
+                            <div className="admin-table-detail">
+                              {m.purchases.map((p) => (
+                                <div
+                                  className="admin-purchase"
+                                  key={p.product}
+                                >
+                                  <strong>{products[p.product]}</strong>
+                                  <span>
+                                    {new Date(p.date).toLocaleDateString(
+                                      "en-IN",
+                                    )}
+                                  </span>
+                                  <span>
+                                    {p.order_total != null
+                                      ? (products[p.sku] || p.sku) +
+                                        " order · ₹" +
+                                        p.order_total / 100
+                                      : p.amount != null
+                                        ? "₹" + p.amount
+                                        : "Manual access"}
+                                  </span>
+                                  {p.reference && <small>{p.reference}</small>}
+                                </div>
+                              ))}
+                              {!m.purchases.length && (
+                                <p className="card-meta">
+                                  No course access yet.
+                                </p>
+                              )}
+                              {!buyers && (
+                                <AccessGrant
+                                  member={m}
+                                  reload={records.reload}
+                                />
+                              )}
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
           {!records.data.length && (
             <p role="status">No matching {buyers ? "purchases" : "users"}.</p>
           )}

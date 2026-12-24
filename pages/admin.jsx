@@ -1,6 +1,7 @@
 import { useRouter } from "next/router";
 import Member, { Action, Empty, Heading } from "../components/Member";
 import { AdminCourses, AdminTests, AdminDirectory } from "../components/Admin";
+import Profile from "../components/Profile";
 
 const sections = {
   courses: [
@@ -16,8 +17,10 @@ const sections = {
     "Purchases.",
     "Review course ownership, payment references and manual grants.",
   ],
+  profile: ["Profile", ""],
 };
-function Admin({ isAdmin }) {
+function Admin(props) {
+  const { isAdmin } = props;
   const { query } = useRouter();
   if (!isAdmin)
     return (
@@ -28,14 +31,17 @@ function Admin({ isAdmin }) {
   const tab = Object.hasOwn(sections, query.tab) ? query.tab : "courses";
   return (
     <>
-      <Heading label="Administration" title={sections[tab][0]}>
-        {sections[tab][1]}
-      </Heading>
+      {tab !== "profile" && (
+        <Heading label="Administration" title={sections[tab][0]}>
+          {sections[tab][1]}
+        </Heading>
+      )}
       {tab === "courses" && <AdminCourses />}
       {tab === "tests" && <AdminTests />}
       {(tab === "users" || tab === "purchases") && (
         <AdminDirectory key={tab} buyers={tab === "purchases"} />
       )}
+      {tab === "profile" && <Profile {...props} inAdmin />}
     </>
   );
 }
