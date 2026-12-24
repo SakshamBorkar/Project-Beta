@@ -32,9 +32,11 @@ function Admin({ isAdmin, user, name, purchases, refresh }) {
   const tab = Object.hasOwn(sections, query.tab) ? query.tab : "courses";
   return (
     <>
-      <Heading label="Administration" title={sections[tab][0]}>
-        {sections[tab][1]}
-      </Heading>
+      {tab !== "profile" && (
+        <Heading label="Administration" title={sections[tab][0]}>
+          {sections[tab][1]}
+        </Heading>
+      )}
       {tab === "courses" && <AdminCourses />}
       {tab === "tests" && <AdminTests />}
       {(tab === "users" || tab === "purchases") && (

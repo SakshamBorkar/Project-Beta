@@ -175,7 +175,13 @@ export default function Member({ page, View }) {
     .map((w) => w[0])
     .join("")
     .toUpperCase();
-  const inAdmin = page === "admin" && state?.isAdmin !== false;
+  const avatarUrl = state?.user.user_metadata?.avatar_url;
+  const avatarNode = avatarUrl ? (
+    <img className="avatar avatar--img" src={avatarUrl} alt={name} />
+  ) : (
+    <span className="avatar">{avatar}</span>
+  );
+  const inAdmin = page === "admin" && state?.isAdmin;
   const section = inAdmin
     ? (router.isReady && typeof router.query.tab === "string"
         ? router.query.tab
@@ -221,8 +227,12 @@ export default function Member({ page, View }) {
         </aside>
         <header className="app-topbar band-dark">
           <Brand />
-          <a className="avatar-link" href={inAdmin ? "/admin?tab=profile" : "/profile"} aria-label="Your profile">
-            <span className="avatar">{avatar}</span>
+          <a
+            className="avatar-link"
+            href={inAdmin ? "/admin?tab=profile" : "/profile"}
+            aria-label="Your profile"
+          >
+            {avatarNode}
           </a>
         </header>
         <main id="main" className="app-main" tabIndex="-1">
