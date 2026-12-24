@@ -1,7 +1,6 @@
 import { useRouter } from "next/router";
 import Member, { Action, Empty, Heading } from "../components/Member";
-import { AdminCourses, AdminTests, AdminDirectory } from "../components/Admin";
-import Profile from "../components/Profile";
+import { AdminCourses, AdminTests, AdminDirectory , AdminProfile} from "../components/Admin";
 
 const sections = {
   courses: [
@@ -17,10 +16,12 @@ const sections = {
     "Purchases.",
     "Review course ownership, payment references and manual grants.",
   ],
-  profile: ["Profile", ""],
+  profile: [
+    "Admin Profile.",
+    "See your Administrator account details.",
+  ],
 };
-function Admin(props) {
-  const { isAdmin } = props;
+function Admin({ isAdmin, user, name, purchases, refresh }) {
   const { query } = useRouter();
   if (!isAdmin)
     return (
@@ -41,7 +42,7 @@ function Admin(props) {
       {(tab === "users" || tab === "purchases") && (
         <AdminDirectory key={tab} buyers={tab === "purchases"} />
       )}
-      {tab === "profile" && <Profile {...props} inAdmin />}
+      {tab === "profile" && <AdminProfile user={user} purchases={purchases} refresh={refresh} name={name}/>}
     </>
   );
 }
