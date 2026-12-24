@@ -114,7 +114,7 @@ export default function Profile({
   return (
     <>
       <Heading label={inAdmin ? "Administration" : "Profile"} title={name} />
-      {isAdmin && !inAdmin && <Action href="/admin">Open admin panel</Action>}
+      {isAdmin && !inAdmin && <Action href="/admin?tab=profile" className="admin-panel-button">Open admin panel</Action>}
       {location.search.includes("payment=returned") && (
         <div className="card">
           <p className="card-title">Payment status</p>
