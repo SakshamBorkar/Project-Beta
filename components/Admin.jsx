@@ -3,6 +3,7 @@ import { db, result, readable } from "../lib/client";
 import { courses, lessons, products } from "../lib/catalog";
 import { Heading, Action, useTask, Notice } from "./Member";
 import { Field as AuthField} from "./Auth";
+import { parseDocxQuestions } from "../lib/docx-question-importer";
 
 function useRecords(load, dependencies) {
   const [state, setState] = useState({});
@@ -99,6 +100,29 @@ function ChoiceList({ label, value, options, placeholder, onChange }) {
           ))}
         </div>
       )}
+    </div>
+  );
+}
+
+function ImportMessage({ feedback }) {
+  if (!feedback?.text) return null;
+  const isError = feedback.type === "error";
+  return (
+    <div
+      className={isError ? "feedback feedback--error" : "feedback feedback--success"}
+      role={isError ? "alert" : "status"}
+      aria-live={isError ? "assertive" : "polite"}
+      style={{
+        color: isError ? "#991b1b" : "#166534",
+        background: isError ? "#fef2f2" : "#f0fdf4",
+        border: `1px solid ${isError ? "#fecaca" : "#bbf7d0"}`,
+        borderRadius: "10px",
+        padding: "12px 16px",
+        lineHeight: 1.5,
+        marginTop: "16px",
+      }}
+    >
+      {feedback.text}
     </div>
   );
 }
@@ -294,93 +318,218 @@ const blankQuestion = () => ({
   prompt: "",
   options: ["", "", "", ""],
   correct: 0,
+  imageFile: null,
+  imagePreview: "",
+  imageRemoved: false,
 });
+
+function fileToDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error("Could not preview the selected image."));
+    reader.readAsDataURL(file);
+  });
+}
+
+// Question images use deterministic Storage names instead of a database
+// image_path column. This keeps the existing practice_questions schema intact.
+function questionImageFolder(testId) {
+  return `practice-tests/${testId}`;
+}
+
+function questionImagePath(testId, questionIndex) {
+  return `${questionImageFolder(testId)}/question-${questionIndex}`;
+}
+
+async function uploadQuestionImage(testId, questionIndex, file) {
+  const path = questionImagePath(testId, questionIndex);
+  await result(
+    media().upload(path, file, {
+      contentType: file.type || "image/png",
+      upsert: true,
+    }),
+  );
+}
+
+async function clearQuestionImages(testId) {
+  const folder = questionImageFolder(testId);
+  const files = await result(media().list(folder, { limit: 100 }));
+
+  const paths = (files || [])
+    .filter((file) => file?.name && file.id != null)
+    .map((file) => `${folder}/${file.name}`);
+
+  if (paths.length) {
+    await result(media().remove(paths));
+  }
+}
+
+async function syncQuestionImages(testId, questions) {
+  // Draft edits can add/remove/reorder questions. Clear this test's old image
+  // objects, then write each retained image to its new question index.
+  await clearQuestionImages(testId);
+
+  for (let index = 0; index < questions.length; index += 1) {
+    const file = questions[index].imageFile;
+    if (file) {
+      await uploadQuestionImage(testId, index, file);
+    }
+  }
+}
+
 function TestEditor({ test, initial, onSaved }) {
   const [title, setTitle] = useState(test?.title || ""),
     [questions, setQuestions] = useState(
       initial.length ? initial : [blankQuestion()],
-    );
+    ),
+    [savedTestId, setSavedTestId] = useState(null),
+    [importFeedback, setImportFeedback] = useState(null),
+    [importBusy, setImportBusy] = useState(false);
   const task = useTask();
+
   function change(i, patch) {
     setQuestions((qs) => qs.map((q, n) => (n === i ? { ...q, ...patch } : q)));
   }
+
   async function importFile(file) {
     if (!file) return;
-    return task.run(async () => {
-      const data = JSON.parse(await file.text());
-      if (
-        typeof data.title !== "string" ||
-        !Array.isArray(data.questions) ||
-        !data.questions.length ||
-        data.questions.length > 100 ||
-        data.questions.some(
-          (q) =>
-            !q ||
-            typeof q.prompt !== "string" ||
-            !Array.isArray(q.options) ||
-            q.options.length !== 4 ||
-            q.options.some((v) => typeof v !== "string") ||
-            !Number.isInteger(q.correct) ||
-            q.correct < 0 ||
-            q.correct > 3,
-        )
-      )
-        throw Error("Use the JSON format shown below.");
-      setTitle(data.title);
-      setQuestions(data.questions);
-      return "Imported. Review the questions before saving.";
-    });
+
+    // Older project versions of useTask do not expose clear().
+    // The import feedback is managed locally, so clear() is optional.
+    task.clear?.();
+    setImportFeedback(null);
+    setImportBusy(true);
+
+    try {
+      if (/\.docx$/i.test(file.name)) {
+        const imported = await parseDocxQuestions(file);
+        setQuestions(imported);
+        setImportFeedback({
+          type: "success",
+          text: `Imported ${imported.length} question${imported.length === 1 ? "" : "s"} from Word. Review them before saving.`,
+        });
+        return;
+      }
+
+      throw new Error("Choose a .docx Word document file.");
+    } catch (error) {
+      setImportFeedback({
+        type: "error",
+        text: error instanceof Error ? error.message : "The file could not be imported. Check the document and try again.",
+      });
+    } finally {
+      setImportBusy(false);
+    }
   }
+
   function save(e) {
     e.preventDefault();
+    setImportFeedback(null);
     const release = e.nativeEvent.submitter?.value === "release";
+
     task.run(async () => {
-      const id = await result(
+      const questionsToSave = questions.map(
+        ({ imageFile, imagePreview, imageRemoved, ...question }) =>
+          question,
+      );
+
+      // Save as a draft first to obtain the test ID before syncing image files.
+      // This also ensures a test is not published if image upload fails.
+      const requestedId = test?.id ?? savedTestId ?? null;
+      const savedId = await result(
         db.rpc("admin_save_test", {
-          test_number: test?.id ?? null,
+          test_number: requestedId,
           test_title: title,
-          questions,
-          release,
+          questions: questionsToSave,
+          release: false,
         }),
       );
-      onSaved(id, release);
+
+      const testId = requestedId ?? savedId;
+      if (testId == null) {
+        throw Error(
+          "The test was saved, but its ID was not returned. Refresh the page and check the test list.",
+        );
+      }
+
+      setSavedTestId(testId);
+
+      // Images are stored at:
+      // practice-tests/<testId>/question-<zero-based-index>
+      // No public.practice_questions.image_path column is needed.
+      await syncQuestionImages(testId, questions);
+
+      // Publish only after images have been uploaded successfully.
+      if (release) {
+        await result(
+          db.rpc("admin_save_test", {
+            test_number: testId,
+            test_title: title,
+            questions: questionsToSave,
+            release: true,
+          }),
+        );
+      }
+
+      onSaved(testId, release);
+      return release ? "Test published successfully." : "Draft saved successfully.";
     });
   }
+
   return (
     <form className="card admin-form" onSubmit={save}>
-      <fieldset disabled={task.busy || test?.published}>
+      <fieldset disabled={task.busy || importBusy || test?.published}>
         <legend className="card-title">
           {test?.published ? "Released test" : "Test editor"}
         </legend>
         {!test?.published && (
           <>
-            <Field label="Import test from JSON">
+            <Field label="Import test from Word (.docx)">
               <input
                 type="file"
-                accept=".json,application/json"
-                onChange={(e) => importFile(e.target.files[0])}
+                accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                disabled={task.busy || importBusy}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  void importFile(file);
+                  e.target.value = "";
+                }}
               />
             </Field>
+            {importBusy && (
+              <p role="status" className="row-meta">
+                Reading the document and checking its questions…
+              </p>
+            )}
             <details>
-              <summary>JSON file format</summary>
-              <pre>
-                {JSON.stringify(
-                  {
-                    title: "Sample test",
-                    questions: [
-                      {
-                        prompt: "What is 2 + 2?",
-                        options: ["2", "3", "4", "5"],
-                        correct: 2,
-                      },
-                    ],
-                  },
-                  null,
-                  2,
-                )}
-              </pre>
+              <summary>Word document format</summary>
               <p>
-                Use 0 for the first correct option, through 3 for the fourth.
+                Put each item on its own Word paragraph (press Enter between
+                lines). Each question must have a question line, four option
+                lines, an Answer line, and the correct option number from 1 to
+                4. An image can be inserted in the question paragraph or in its
+                own paragraph immediately after the question.
+              </p>
+              <pre>{`Question 1
+Option 1
+Option 2
+Option 3
+Option 4
+Answer
+2
+
+Question 2
+[Insert image here]
+Option 1
+Option 2
+Option 3
+Option 4
+Answer
+4`}</pre>
+              <p>
+                Blank lines are ignored. The answer number 1–4 is converted to
+                the internal option index 0–3.
               </p>
             </details>
           </>
@@ -404,6 +553,50 @@ function TestEditor({ test, initial, onSaved }) {
                 onChange={(e) => change(i, { prompt: e.target.value })}
               />
             </Field>
+            {Boolean(q.imagePreview) && (
+              <div className="admin-question-image">
+                <img
+                  src={q.imagePreview}
+                  alt={`Image for question ${i + 1}`}
+                  style={{ display: "block", maxWidth: "100%", maxHeight: 280, objectFit: "contain" }}
+                />
+                {!test?.published && (
+                  <Action
+                    type="button"
+                    small
+                    quiet
+                    onClick={() =>
+                      change(i, {
+                        imageFile: null,
+                        imagePreview: "",
+                        imageRemoved: true,
+                      })
+                    }
+                  >
+                    Remove image
+                  </Action>
+                )}
+              </div>
+            )}
+            {!test?.published && (
+              <Field label={q.imageFile ? "Replace question image" : "Question image (optional)"}>
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = "";
+                    if (!file) return;
+                    try {
+                      const imagePreview = await fileToDataUrl(file);
+                      change(i, { imageFile: file, imagePreview, imageRemoved: false });
+                    } catch (error) {
+                      task.run(async () => { throw error; });
+                    }
+                  }}
+                />
+              </Field>
+            )}
             <div className="admin-choices">
               {q.options.map((v, n) => (
                 <Field key={n} label={"Option " + (n + 1)}>
@@ -438,9 +631,7 @@ function TestEditor({ test, initial, onSaved }) {
                 type="button"
                 small
                 quiet
-                onClick={() =>
-                  setQuestions((qs) => qs.filter((_, n) => n !== i))
-                }
+                onClick={() => setQuestions((qs) => qs.filter((_, n) => n !== i))}
               >
                 Remove question
               </Action>
@@ -465,27 +656,63 @@ function TestEditor({ test, initial, onSaved }) {
           </div>
         )}
       </fieldset>
-      <Notice text={task.notice} />
+      {importFeedback ? (
+        <ImportMessage feedback={importFeedback} />
+      ) : (
+        <Notice text={task.notice} type={task.noticeType} />
+      )}
     </form>
   );
 }
+
 function SelectedTest({ test, onSaved }) {
   const records = useRecords(
-    () =>
-      test
-        ? result(db.rpc("admin_test_questions", { test_number: test.id }))
-        : Promise.resolve([]),
+    async () => {
+      if (!test) return [];
+
+      const questions = await result(
+        db.rpc("admin_test_questions", { test_number: test.id }),
+      );
+
+      return Promise.all(
+        questions.map(async (question, index) => {
+          let imageFile = null;
+          let imagePreview = "";
+
+          // Legacy tests without an image simply have no object at this path.
+          // Download saved images as Blobs so they survive later draft edits,
+          // question removal, and reordering.
+          try {
+            const path = questionImagePath(test.id, index);
+            imageFile = await result(media().download(path));
+            imagePreview = await fileToDataUrl(imageFile);
+          } catch {
+            imageFile = null;
+            imagePreview = "";
+          }
+
+          return {
+            ...question,
+            imageFile,
+            imagePreview,
+            imageRemoved: false,
+          };
+        }),
+      );
+    },
     [test?.id],
   );
+
   return records.data ? (
     <TestEditor test={test} initial={records.data} onSaved={onSaved} />
   ) : (
     <Loading records={records} />
   );
 }
+
 export function AdminTests() {
   const [id, setId] = useState(""),
-    [notice, setNotice] = useState("");
+    [notice, setNotice] = useState({ text: "", type: "" });
   const records = useRecords(
     () =>
       result(
@@ -502,7 +729,7 @@ export function AdminTests() {
             value={id}
             onChange={(e) => {
               setId(e.target.value);
-              setNotice("");
+              setNotice({ text: "", type: "" });
             }}
           >
             <option value="">Create a test</option>
@@ -514,17 +741,18 @@ export function AdminTests() {
           </select>
         </Field>
       </div>
-      <Notice text={notice} />
+      <Notice text={notice.text} type={notice.type} />
       <SelectedTest
         key={id}
         test={records.data.find((t) => String(t.id) === id)}
         onSaved={(saved, live) => {
           setId(String(saved));
-          setNotice(
-            live
+          setNotice({
+            text: live
               ? "Test released to Placement Decoded members."
               : "Draft saved.",
-          );
+            type: "success",
+          });
           records.reload();
         }}
       />
